@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" overflow="hidden">
+  <defs>
+    <linearGradient id="m_edge" x1="18" y1="10" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffe97a"/>
+      <stop offset="0.16" stop-color="#63501f"/>
+      <stop offset="0.62" stop-color="#1a1407"/>
+      <stop offset="1" stop-color="#0d0a03"/>
+    </linearGradient>
+    <linearGradient id="m_face" x1="22" y1="13" x2="108" y2="111" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4a3a10"/>
+      <stop offset="0.28" stop-color="#2a200a"/>
+      <stop offset="0.68" stop-color="#130f04"/>
+      <stop offset="1" stop-color="#080602"/>
+    </linearGradient>
+    <linearGradient id="m_rim" x1="20" y1="18" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fffbe8"/>
+      <stop offset="0.18" stop-color="#ffd572"/>
+      <stop offset="0.68" stop-color="#7a6020"/>
+      <stop offset="1" stop-color="#1a1407"/>
+    </linearGradient>
+    <radialGradient id="m_glow" cx="34" cy="28" r="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#f59e0b" stop-opacity="0.46"/>
+      <stop offset="0.45" stop-color="#f59e0b" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="m_shadow" x="-28%" y="-26%" width="156%" height="166%">
+      <feDropShadow dx="0" dy="15" stdDeviation="9" flood-color="#000814" flood-opacity="0.48"/>
+    </filter>
+    <filter id="m_tglow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="1" dy="3" stdDeviation="3" flood-color="#1a1000" flood-opacity="0.80"/>
+    </filter>
+  </defs>
+  <ellipse cx="64" cy="116" rx="40" ry="8" fill="#000814" opacity="0.38"/>
+  <rect x="12" y="16" width="108" height="106" rx="27" fill="#0d0a03" opacity="0.68"/>
+  <rect x="9" y="9" width="110" height="110" rx="26" fill="url(#m_edge)" filter="url(#m_shadow)"/>
+  <rect x="11" y="7" width="106" height="106" rx="24" fill="url(#m_face)"/>
+  <rect x="11" y="7" width="106" height="106" rx="24" fill="url(#m_glow)"/>
+  <path d="M28 22v84M48 22v84M68 22v84M88 22v84M22 40h84M22 60h84M22 80h84M22 100h84"
+        fill="none" stroke="#5a4a10" stroke-width="1.2" opacity="0.38"/>
+  <rect x="20" y="20" width="88" height="88" rx="20" fill="none" stroke="url(#m_rim)" stroke-width="2.8" opacity="0.96"/>
+  <!-- Symbol: ruler with tick marks -->
+  <rect x="28" y="56" width="72" height="18" rx="4" fill="#000814" opacity="0.55" filter="url(#m_tglow)"/>
+  <rect x="28" y="54" width="72" height="18" rx="4" fill="#f59e0b" opacity="0.14"/>
+  <rect x="28" y="54" width="72" height="18" rx="4" fill="none" stroke="#f59e0b" stroke-width="2" opacity="0.80"/>
+  <!-- tick marks -->
+  <line x1="36" y1="54" x2="36" y2="68" stroke="#f59e0b" stroke-width="1.5" opacity="0.70"/>
+  <line x1="46" y1="54" x2="46" y2="62" stroke="#f59e0b" stroke-width="1.5" opacity="0.70"/>
+  <line x1="56" y1="54" x2="56" y2="68" stroke="#f59e0b" stroke-width="1.5" opacity="0.70"/>
+  <line x1="66" y1="54" x2="66" y2="62" stroke="#f59e0b" stroke-width="1.5" opacity="0.70"/>
+  <line x1="76" y1="54" x2="76" y2="68" stroke="#f59e0b" stroke-width="1.5" opacity="0.70"/>
+  <line x1="86" y1="54" x2="86" y2="62" stroke="#f59e0b" stroke-width="1.5" opacity="0.70"/>
+  <!-- label: m/ft -->
+  <text x="68" y="80" text-anchor="middle" font-family="Cantarell,sans-serif" font-weight="700" font-size="14"
+        fill="#000814" opacity="0.55">m / ft</text>
+  <text x="64" y="78" text-anchor="middle" font-family="Cantarell,sans-serif" font-weight="700" font-size="14"
+        fill="#f59e0b" filter="url(#m_tglow)">m / ft</text>
+</svg>

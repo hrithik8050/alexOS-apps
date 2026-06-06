@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" overflow="hidden">
+  <defs>
+    <linearGradient id="t_edge" x1="18" y1="10" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffd6a0"/>
+      <stop offset="0.16" stop-color="#634020"/>
+      <stop offset="0.62" stop-color="#1a1007"/>
+      <stop offset="1" stop-color="#0d0804"/>
+    </linearGradient>
+    <linearGradient id="t_face" x1="22" y1="13" x2="108" y2="111" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3a2010"/>
+      <stop offset="0.28" stop-color="#201008"/>
+      <stop offset="0.68" stop-color="#100804"/>
+      <stop offset="1" stop-color="#060402"/>
+    </linearGradient>
+    <linearGradient id="t_rim" x1="20" y1="18" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fff0e0"/>
+      <stop offset="0.18" stop-color="#ffb472"/>
+      <stop offset="0.68" stop-color="#804020"/>
+      <stop offset="1" stop-color="#1a1007"/>
+    </linearGradient>
+    <radialGradient id="t_glow" cx="34" cy="28" r="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#fb923c" stop-opacity="0.46"/>
+      <stop offset="0.45" stop-color="#fb923c" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#fb923c" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="t_shadow" x="-28%" y="-26%" width="156%" height="166%">
+      <feDropShadow dx="0" dy="15" stdDeviation="9" flood-color="#000814" flood-opacity="0.48"/>
+    </filter>
+    <filter id="t_tglow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="1" dy="3" stdDeviation="3" flood-color="#1a0800" flood-opacity="0.80"/>
+    </filter>
+  </defs>
+  <ellipse cx="64" cy="116" rx="40" ry="8" fill="#000814" opacity="0.38"/>
+  <rect x="12" y="16" width="108" height="106" rx="27" fill="#0d0804" opacity="0.68"/>
+  <rect x="9" y="9" width="110" height="110" rx="26" fill="url(#t_edge)" filter="url(#t_shadow)"/>
+  <rect x="11" y="7" width="106" height="106" rx="24" fill="url(#t_face)"/>
+  <rect x="11" y="7" width="106" height="106" rx="24" fill="url(#t_glow)"/>
+  <path d="M28 22v84M48 22v84M68 22v84M88 22v84M22 40h84M22 60h84M22 80h84M22 100h84"
+        fill="none" stroke="#5a3010" stroke-width="1.2" opacity="0.38"/>
+  <rect x="20" y="20" width="88" height="88" rx="20" fill="none" stroke="url(#t_rim)" stroke-width="2.8" opacity="0.96"/>
+  <!-- Symbol: circular timer arc -->
+  <!-- Track circle -->
+  <circle cx="64" cy="64" r="28" fill="none" stroke="#fb923c" stroke-width="6" opacity="0.14"/>
+  <!-- Progress arc (about 75%) -->
+  <path d="M64 36 A28 28 0 1 1 36.7 78" fill="none" stroke="#000814" stroke-width="8" stroke-linecap="round" opacity="0.55"/>
+  <path d="M64 36 A28 28 0 1 1 36.7 78" fill="none" stroke="#fb923c" stroke-width="6" stroke-linecap="round" filter="url(#t_tglow)"/>
+  <!-- Center dot -->
+  <circle cx="64" cy="64" r="4" fill="#fb923c" opacity="0.90"/>
+  <!-- Clock hand -->
+  <line x1="64" y1="64" x2="64" y2="40" stroke="#fb923c" stroke-width="3" stroke-linecap="round" opacity="0.80"/>
+  <line x1="64" y1="64" x2="80" y2="72" stroke="#fb923c" stroke-width="2" stroke-linecap="round" opacity="0.60"/>
+</svg>

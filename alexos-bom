@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""AlexOS BOM — blueprint-themed Bill of Materials tracker for architecture projects."""
+
+import csv
+import json
+import sys
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, GLib, Gio, Gtk
+
+
+APP_ID = "os.alex.bom"
+DATA_FILE = Path.home() / ".local/share/alexos/bom.json"
+
+APP_CSS = b"""
+window { background: #0a1929; color: #e0fbfc; }
+headerbar {
+  background: rgba(8,15,28,0.97);
+  border-bottom: 1px solid rgba(0,180,216,0.14);
+  color: #e0fbfc;
+}
+button {
+  border-radius: 6px; color: #94c8da;
+  border: 1px solid rgba(0,180,216,0.12);
+  background: rgba(0,180,216,0.05);
+  min-height: 30px; padding: 0 10px; font-weight: 600;
+}
+button:hover { background: rgba(0,180,216,0.13); color: #e0fbfc; }
+button.suggested-action {
+  background: linear-gradient(135deg,#005e80,#00b4d8);
+  color:#fff; border-color:rgba(0,180,216,0.3);
+}
+button.destructive-action {
+  background: rgba(239,68,68,0.10); color: #fca5a5;
+  border-color: rgba(239,68,68,0.22);
+}
+button.destructive-action:hover { background: rgba(239,68,68,0.22); }
+button.flat { background: transparent; border-color: transparent; }
+button.flat:hover { background: rgba(0,180,216,0.10); }
+separator { background: rgba(0,180,216,0.10); min-width:1px; min-height:1px; }
+scrollbar slider {
+  background: rgba(0,180,216,0.18); border-radius:4px;
+  min-width:5px; min-height:5px; margin:2px;
+}
+scrollbar slider:hover { background: rgba(0,180,216,0.32); }
+scrolledwindow { background: transparent; }
+entry {
+  background: rgba(0,180,216,0.05); border: 1px solid rgba(0,180,216,0.18);
+  color: #e0fbfc; border-radius:6px; caret-color:#00b4d8; min-height:34px;
+  font-size: 14px;
+}
+entry:focus { border-color: rgba(0,180,216,0.50); }
+.field-label {
+  font-size: 11px; font-weight: 700;
+  color: #4a7a8f; letter-spacing: 1px;
+}
+.add-panel {
+  background: #060f1c;
+  border: 1px solid rgba(0,180,216,0.14);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+listbox { background: transparent; }
+listbox row {
+  border-radius: 8px;
+  border-bottom: 1px solid rgba(0,180,216,0.06);
+  padding: 10px 12px;
+  margin: 2px 0;
+}
+listbox row:hover { background: rgba(0,180,216,0.06); }
+listbox row:selected { background: rgba(0,180,216,0.12); }
+.item-name { font-size: 15px; color: #e0fbfc; font-weight: 600; }
+.item-qty  { font-family: Monospace; font-size: 13px; color: #00b4d8; font-weight: 700; }
+.item-cat  { font-size: 12px; color: #4a7a8f; }
+.item-note { font-size: 12px; color: #3a6070; font-style: italic; }
+.statusbar {
+  background: rgba(6,15,28,0.92);
+  border-top: 1px solid rgba(0,180,216,0.10);
+  color: #4a7a8f; font-size: 12px; padding: 4px 14px;
+}
+"""
+
+CATEGORIES = [
+    "Structural", "Foundation", "Roofing", "Cladding", "Insulation",
+    "Windows", "Doors", "Flooring", "Electrical", "Plumbing",
+    "HVAC", "Finishes", "Hardware", "Landscaping", "Other",
+]
+
+
+def apply_css():
+    p = Gtk.CssProvider()
+    p.load_from_data(APP_CSS)
+    d = Gdk.Display.get_default()
+    if d:
+        Gtk.StyleContext.add_provider_for_display(d, p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+class Item:
+    __slots__ = ("name", "qty", "unit", "category", "note", "checked")
+
+    def __init__(self, name="", qty="1", unit="", category="Other", note="", checked=False):
+        self.name = name
+        self.qty = qty
+        self.unit = unit
+        self.category = category
+        self.note = note
+        self.checked = checked
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in self.__slots__}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Item":
+        return cls(**{k: d.get(k, "") for k in cls.__slots__})
+
+
+class BomApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID,
+                         flags=Gio.ApplicationFlags.HANDLES_OPEN)
+        self.window = None
+        self.items: list[Item] = []
+        self._listbox: Gtk.ListBox | None = None
+        self._status: Gtk.Label | None = None
+        self._name_entry = self._qty_entry = self._unit_entry = None
+        self._cat_combo: Gtk.ComboBoxText | None = None
+        self._note_entry = None
+
+    def do_activate(self):
+        if self.window:
+            self.window.present()
+            return
+        apply_css()
+        self._load()
+        self._build()
+        self.window.present()
+
+    # ── Persistence ───────────────────────────────────────────────────────
+
+    def _load(self):
+        try:
+            if DATA_FILE.exists():
+                self.items = [Item.from_dict(d) for d in json.loads(DATA_FILE.read_text())]
+        except Exception:
+            self.items = []
+
+    def _save(self):
+        try:
+            DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
+            DATA_FILE.write_text(json.dumps([i.to_dict() for i in self.items]))
+        except Exception:
+            pass
+
+    # ── Build UI ──────────────────────────────────────────────────────────
+
+    def _build(self):
+        self.window = Adw.ApplicationWindow(application=self)
+        self.window.set_title("AlexOS Bill of Materials")
+        self.window.set_default_size(820, 640)
+
+        header = Adw.HeaderBar()
+        header.set_title_widget(Gtk.Label(label="AlexOS Bill of Materials"))
+
+        export_btn = Gtk.Button(label="Export CSV")
+        export_btn.add_css_class("flat")
+        export_btn.connect("clicked", self._on_export)
+        header.pack_end(export_btn)
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        outer.set_margin_top(14)
+        outer.set_margin_bottom(0)
+        outer.set_margin_start(14)
+        outer.set_margin_end(14)
+
+        # ── Add-item panel ────────────────────────────────────────────────
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        panel.add_css_class("add-panel")
+
+        grid = Gtk.Grid()
+        grid.set_column_spacing(10)
+        grid.set_row_spacing(6)
+
+        def labeled(text, widget, col, row, colspan=1):
+            lbl = Gtk.Label(label=text)
+            lbl.add_css_class("field-label")
+            lbl.set_xalign(0)
+            grid.attach(lbl,    col,     row,     colspan, 1)
+            grid.attach(widget, col, row + 1, colspan, 1)
+
+        self._name_entry = Gtk.Entry()
+        self._name_entry.set_placeholder_text("Steel I-beam 200×100")
+        self._name_entry.set_hexpand(True)
+        self._name_entry.connect("activate", self._on_add)
+        labeled("ITEM NAME", self._name_entry, 0, 0, 3)
+
+        self._qty_entry = Gtk.Entry()
+        self._qty_entry.set_placeholder_text("12")
+        self._qty_entry.set_size_request(80, -1)
+        self._qty_entry.connect("activate", self._on_add)
+        labeled("QTY", self._qty_entry, 3, 0)
+
+        self._unit_entry = Gtk.Entry()
+        self._unit_entry.set_placeholder_text("pcs")
+        self._unit_entry.set_size_request(80, -1)
+        labeled("UNIT", self._unit_entry, 4, 0)
+
+        self._cat_combo = Gtk.ComboBoxText()
+        for c in CATEGORIES:
+            self._cat_combo.append_text(c)
+        self._cat_combo.set_active(14)  # Other
+        self._cat_combo.set_size_request(140, -1)
+        labeled("CATEGORY", self._cat_combo, 5, 0)
+
+        self._note_entry = Gtk.Entry()
+        self._note_entry.set_placeholder_text("Optional note…")
+        self._note_entry.set_hexpand(True)
+        self._note_entry.connect("activate", self._on_add)
+        labeled("NOTE", self._note_entry, 0, 2, 5)
+
+        add_btn = Gtk.Button(label="Add Item")
+        add_btn.add_css_class("suggested-action")
+        add_btn.set_valign(Gtk.Align.END)
+        add_btn.connect("clicked", self._on_add)
+        grid.attach(add_btn, 5, 3, 1, 1)
+
+        panel.append(grid)
+        outer.append(panel)
+
+        # ── List ──────────────────────────────────────────────────────────
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_vexpand(True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+        self._listbox = Gtk.ListBox()
+        self._listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self._listbox.set_margin_top(4)
+        self._listbox.set_margin_bottom(4)
+        scroll.set_child(self._listbox)
+        outer.append(scroll)
+
+        # Status bar
+        self._status = Gtk.Label(label="  Ready")
+        self._status.add_css_class("statusbar")
+        self._status.set_xalign(0)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        root.append(header)
+        root.append(outer)
+        root.append(self._status)
+        self.window.set_content(root)
+
+        self._repopulate()
+
+    # ── List management ───────────────────────────────────────────────────
+
+    def _repopulate(self):
+        while self._listbox.get_row_at_index(0):
+            self._listbox.remove(self._listbox.get_row_at_index(0))
+
+        for idx, item in enumerate(self.items):
+            self._listbox.append(self._make_row(item, idx))
+
+        total = len(self.items)
+        done = sum(1 for i in self.items if i.checked)
+        self._status.set_text(f"  {total} items  ·  {done} checked")
+
+    def _make_row(self, item: Item, idx: int) -> Gtk.ListBoxRow:
+        row = Gtk.ListBoxRow()
+
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        box.set_margin_top(4)
+        box.set_margin_bottom(4)
+
+        check = Gtk.CheckButton()
+        check.set_active(item.checked)
+        check.connect("toggled", lambda b, i=item: self._on_check(b, i))
+        box.append(check)
+
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        info.set_hexpand(True)
+
+        name_lbl = Gtk.Label(label=item.name or "(unnamed)")
+        name_lbl.add_css_class("item-name")
+        name_lbl.set_xalign(0)
+        name_lbl.set_ellipsize(3)
+        info.append(name_lbl)
+
+        sub_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        cat_lbl = Gtk.Label(label=item.category)
+        cat_lbl.add_css_class("item-cat")
+        sub_row.append(cat_lbl)
+        if item.note:
+            note_lbl = Gtk.Label(label=f"· {item.note}")
+            note_lbl.add_css_class("item-note")
+            note_lbl.set_ellipsize(3)
+            sub_row.append(note_lbl)
+        info.append(sub_row)
+        box.append(info)
+
+        qty_lbl = Gtk.Label(label=f"{item.qty} {item.unit}".strip())
+        qty_lbl.add_css_class("item-qty")
+        qty_lbl.set_size_request(80, -1)
+        qty_lbl.set_xalign(1)
+        box.append(qty_lbl)
+
+        del_btn = Gtk.Button(label="✕")
+        del_btn.add_css_class("flat")
+        del_btn.set_tooltip_text("Remove item")
+        del_btn.connect("clicked", lambda _b, i=idx: self._on_delete(i))
+        box.append(del_btn)
+
+        row.set_child(box)
+        return row
+
+    def _on_check(self, btn: Gtk.CheckButton, item: Item):
+        item.checked = btn.get_active()
+        self._save()
+        done = sum(1 for i in self.items if i.checked)
+        self._status.set_text(f"  {len(self.items)} items  ·  {done} checked")
+
+    def _on_delete(self, idx: int):
+        if 0 <= idx < len(self.items):
+            self.items.pop(idx)
+            self._save()
+            self._repopulate()
+
+    def _on_add(self, *_):
+        name = self._name_entry.get_text().strip()
+        if not name:
+            self._name_entry.grab_focus()
+            return
+        cat_idx = self._cat_combo.get_active()
+        item = Item(
+            name=name,
+            qty=self._qty_entry.get_text().strip() or "1",
+            unit=self._unit_entry.get_text().strip(),
+            category=CATEGORIES[cat_idx] if cat_idx >= 0 else "Other",
+            note=self._note_entry.get_text().strip(),
+        )
+        self.items.append(item)
+        self._save()
+        self._repopulate()
+        # Clear form
+        for e in (self._name_entry, self._qty_entry, self._unit_entry, self._note_entry):
+            e.set_text("")
+        self._cat_combo.set_active(14)
+        self._name_entry.grab_focus()
+
+    # ── Export ────────────────────────────────────────────────────────────
+
+    def _on_export(self, *_):
+        dlg = Gtk.FileChooserDialog(
+            title="Export CSV", transient_for=self.window,
+            action=Gtk.FileChooserAction.SAVE,
+        )
+        dlg.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        dlg.add_button("Export", Gtk.ResponseType.ACCEPT)
+        dlg.set_current_name("bom.csv")
+        dlg.set_modal(True)
+        dlg.connect("response", self._on_export_response)
+        dlg.present()
+
+    def _on_export_response(self, dlg, response):
+        if response == Gtk.ResponseType.ACCEPT and dlg.get_file():
+            path = Path(dlg.get_file().get_path())
+            try:
+                with path.open("w", newline="", encoding="utf-8") as f:
+                    w = csv.DictWriter(f, fieldnames=list(Item.__slots__))
+                    w.writeheader()
+                    w.writerows(i.to_dict() for i in self.items)
+                self._status.set_text(f"  Exported {len(self.items)} items to {path.name}")
+            except OSError as e:
+                self._status.set_text(f"  Export failed: {e}")
+        dlg.destroy()
+
+
+def main():
+    app = BomApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

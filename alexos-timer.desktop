@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=AlexOS Timer
+Comment=Pomodoro and project session timer
+Exec=/usr/local/bin/alexos-timer
+Icon=alexos-timer
+Terminal=false
+Type=Application
+Categories=Utility;
+StartupNotify=true
+StartupWMClass=alexos-timer

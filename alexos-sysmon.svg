@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" overflow="hidden">
+  <defs>
+    <linearGradient id="s_edge" x1="18" y1="10" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#6ee7ff"/>
+      <stop offset="0.16" stop-color="#1f4f63"/>
+      <stop offset="0.62" stop-color="#071827"/>
+      <stop offset="1" stop-color="#020814"/>
+    </linearGradient>
+    <linearGradient id="s_face" x1="22" y1="13" x2="108" y2="111" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1b4a3a"/>
+      <stop offset="0.28" stop-color="#0d2e28"/>
+      <stop offset="0.68" stop-color="#071a18"/>
+      <stop offset="1" stop-color="#040f0f"/>
+    </linearGradient>
+    <linearGradient id="s_rim" x1="20" y1="18" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e8fff8"/>
+      <stop offset="0.18" stop-color="#72ffc9"/>
+      <stop offset="0.68" stop-color="#1c5248"/>
+      <stop offset="1" stop-color="#06111d"/>
+    </linearGradient>
+    <radialGradient id="s_glow" cx="34" cy="28" r="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#34d399" stop-opacity="0.46"/>
+      <stop offset="0.45" stop-color="#34d399" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#34d399" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="s_shine" x1="24" y1="16" x2="86" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.36"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="s_shadow" x="-28%" y="-26%" width="156%" height="166%">
+      <feDropShadow dx="0" dy="15" stdDeviation="9" flood-color="#000814" flood-opacity="0.48"/>
+    </filter>
+    <filter id="s_tglow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="1" dy="3" stdDeviation="3" flood-color="#001810" flood-opacity="0.80"/>
+    </filter>
+  </defs>
+  <ellipse cx="64" cy="116" rx="40" ry="8" fill="#000814" opacity="0.38"/>
+  <rect x="12" y="16" width="108" height="106" rx="27" fill="#020814" opacity="0.68"/>
+  <rect x="9" y="9" width="110" height="110" rx="26" fill="url(#s_edge)" filter="url(#s_shadow)"/>
+  <rect x="11" y="7" width="106" height="106" rx="24" fill="url(#s_face)"/>
+  <rect x="11" y="7" width="106" height="106" rx="24" fill="url(#s_glow)"/>
+  <path d="M25 20c13-6 63-6 78 0c-11 12-67 13-78 0z" fill="url(#s_shine)" opacity="0.72"/>
+  <path d="M28 22v84M48 22v84M68 22v84M88 22v84M22 40h84M22 60h84M22 80h84M22 100h84"
+        fill="none" stroke="#2a6650" stroke-width="1.2" opacity="0.38"/>
+  <rect x="20" y="20" width="88" height="88" rx="20" fill="none" stroke="url(#s_rim)" stroke-width="2.8" opacity="0.96"/>
+  <!-- Symbol: waveform line -->
+  <polyline points="22,72 34,72 40,50 50,88 58,60 66,72 74,44 82,80 90,64 106,64"
+            fill="none" stroke="#000814" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity="0.55"/>
+  <polyline points="22,72 34,72 40,50 50,88 58,60 66,72 74,44 82,80 90,64 106,64"
+            fill="none" stroke="#34d399" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" filter="url(#s_tglow)"/>
+  <polyline points="22,72 34,72 40,50 50,88 58,60 66,72 74,44 82,80 90,64 106,64"
+            fill="none" stroke="#f0fff8" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
+</svg>

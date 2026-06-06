@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" overflow="hidden">
+  <defs>
+    <linearGradient id="b_edge" x1="18" y1="10" x2="112" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#93c5fd"/>
+      <stop offset="0.16" stop-color="#1e3a63"/>
+      <stop offset="0.62" stop-color="#071427"/>
+      <stop offset="1" stop-color="#020814"/>
+    </linearGradient>
+    <linearGradient id="b_face" x1="22" y1="13" x2="108" y2="111" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1a3060"/>
+      <stop offset="0.28" stop-color="#0e1d40"/>
+      <stop offset="0.68" stop-color="#070e20"/>
+      <stop offset="1" stop-color="#03060f"/>
+    </linearGradient>
+    <linearGradient id="b_rim" x1="20" y1="18" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#e8f4ff"/>
+      <stop offset="0.18" stop-color="#72b4ff"/>
+      <stop offset="0.68" stop-color="#1c3864"/>
+      <stop offset="1" stop-color="#06111d"/>
+    </linearGradient>
+    <radialGradient id="b_glow" cx="34" cy="28" r="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#60a5fa" stop-opacity="0.46"/>
+      <stop offset="0.45" stop-color="#60a5fa" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#60a5fa" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="b_shadow" x="-28%" y="-26%" width="156%" height="166%">
+      <feDropShadow dx="0" dy="15" stdDeviation="9" flood-color="#000814" flood-opacity="0.48"/>
+    </filter>
+    <filter id="b_tglow" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="1" dy="3" stdDeviation="3" flood-color="#000010" flood-opacity="0.80"/>
+    </filter>
+  </defs>
+  <ellipse cx="64" cy="116" rx="40" ry="8" fill="#000814" opacity="0.38"/>
+  <rect x="12" y="16" width="108" height="106" rx="27" fill="#020814" opacity="0.68"/>
+  <rect x="9" y="9" width="110" height="110" rx="26" fill="url(#b_edge)" filter="url(#b_shadow)"/>
+  <rect x="11" y="7" width="106" height="106" rx="24" fill="url(#b_face)"/>
+  <rect x="11" y="7" width="106" height="106" rx="24" fill="url(#b_glow)"/>
+  <path d="M28 22v84M48 22v84M68 22v84M88 22v84M22 40h84M22 60h84M22 80h84M22 100h84"
+        fill="none" stroke="#2a3860" stroke-width="1.2" opacity="0.38"/>
+  <rect x="20" y="20" width="88" height="88" rx="20" fill="none" stroke="url(#b_rim)" stroke-width="2.8" opacity="0.96"/>
+  <!-- Symbol: checklist lines -->
+  <!-- Row 1: checked -->
+  <rect x="34" y="43" width="12" height="12" rx="3" fill="none" stroke="#60a5fa" stroke-width="2" opacity="0.80"/>
+  <polyline points="36,49 40,53 46,45" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" filter="url(#b_tglow)"/>
+  <line x1="52" y1="49" x2="90" y2="49" stroke="#60a5fa" stroke-width="3" stroke-linecap="round" opacity="0.70"/>
+  <!-- Row 2: checked -->
+  <rect x="34" y="61" width="12" height="12" rx="3" fill="none" stroke="#60a5fa" stroke-width="2" opacity="0.80"/>
+  <polyline points="36,67 40,71 46,63" fill="none" stroke="#60a5fa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" filter="url(#b_tglow)"/>
+  <line x1="52" y1="67" x2="90" y2="67" stroke="#60a5fa" stroke-width="3" stroke-linecap="round" opacity="0.70"/>
+  <!-- Row 3: unchecked -->
+  <rect x="34" y="79" width="12" height="12" rx="3" fill="none" stroke="#60a5fa" stroke-width="2" opacity="0.40"/>
+  <line x1="52" y1="85" x2="82" y2="85" stroke="#60a5fa" stroke-width="3" stroke-linecap="round" opacity="0.30"/>
+</svg>

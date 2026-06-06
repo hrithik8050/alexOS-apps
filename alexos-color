@@ -1,0 +1,418 @@
+#!/usr/bin/env python3
+"""AlexOS Color — blueprint-themed color picker and saved palette."""
+
+import json
+import math
+import sys
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gtk
+
+
+APP_ID = "os.alex.color"
+PALETTE_FILE = Path.home() / ".local/share/alexos/color-palette.json"
+MAX_PALETTE = 24
+DEFAULT = (0.0, 0.706, 0.847, 1.0)  # #00b4d8
+
+APP_CSS = b"""
+window { background: #0a1929; color: #e0fbfc; }
+headerbar {
+  background: rgba(8,15,28,0.97);
+  border-bottom: 1px solid rgba(0,180,216,0.14);
+  color: #e0fbfc;
+}
+button {
+  border-radius: 6px; color: #94c8da;
+  border: 1px solid rgba(0,180,216,0.12);
+  background: rgba(0,180,216,0.05);
+  min-height: 30px; padding: 0 10px; font-weight: 600;
+}
+button:hover { background: rgba(0,180,216,0.13); color: #e0fbfc; }
+button.suggested-action {
+  background: linear-gradient(135deg,#005e80,#00b4d8);
+  color:#fff; border-color:rgba(0,180,216,0.3);
+}
+button.flat { background: transparent; border-color: transparent; }
+button.flat:hover { background: rgba(0,180,216,0.10); }
+separator { background: rgba(0,180,216,0.10); min-width:1px; min-height:1px; }
+scrollbar slider {
+  background: rgba(0,180,216,0.18); border-radius:4px;
+  min-width:5px; min-height:5px; margin:2px;
+}
+scrollbar slider:hover { background: rgba(0,180,216,0.32); }
+.value-card {
+  background: #060f1c;
+  border: 1px solid rgba(0,180,216,0.14);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.color-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #4a7a8f;
+  letter-spacing: 2px;
+  min-width: 36px;
+}
+.color-value {
+  font-family: Monospace, monospace;
+  font-size: 17px;
+  font-weight: 700;
+  color: #e0fbfc;
+}
+.section-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #3a6070;
+  letter-spacing: 2px;
+}
+entry {
+  background: rgba(0,180,216,0.05); border: 1px solid rgba(0,180,216,0.18);
+  color: #e0fbfc; border-radius:6px; caret-color:#00b4d8; min-height:34px;
+  font-family: Monospace, monospace;
+}
+entry:focus { border-color: rgba(0,180,216,0.50); }
+"""
+
+
+# ── Color math ────────────────────────────────────────────────────────────────
+
+def hex_to_rgb(h: str) -> tuple[float, float, float] | None:
+    h = h.lstrip("#")
+    if len(h) != 6:
+        return None
+    try:
+        return int(h[:2], 16) / 255, int(h[2:4], 16) / 255, int(h[4:], 16) / 255
+    except ValueError:
+        return None
+
+
+def rgb_to_hex(r: float, g: float, b: float) -> str:
+    return "#{:02x}{:02x}{:02x}".format(int(r * 255), int(g * 255), int(b * 255))
+
+
+def rgb_to_hsl(r: float, g: float, b: float) -> tuple[float, float, float]:
+    hi, lo = max(r, g, b), min(r, g, b)
+    l = (hi + lo) / 2
+    if hi == lo:
+        return 0.0, 0.0, l * 100
+    d = hi - lo
+    s = d / (2 - hi - lo) if l > 0.5 else d / (hi + lo)
+    if hi == r:
+        h = (g - b) / d + (6 if g < b else 0)
+    elif hi == g:
+        h = (b - r) / d + 2
+    else:
+        h = (r - g) / d + 4
+    return h * 60, s * 100, l * 100
+
+
+def apply_css():
+    p = Gtk.CssProvider()
+    p.load_from_data(APP_CSS)
+    d = Gdk.Display.get_default()
+    if d:
+        Gtk.StyleContext.add_provider_for_display(d, p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+# ── Swatch widget ─────────────────────────────────────────────────────────────
+
+class Swatch(Gtk.DrawingArea):
+    def __init__(self, size: int = 96):
+        super().__init__()
+        self.rgba = DEFAULT
+        self.set_content_width(size)
+        self.set_content_height(size)
+        self.set_draw_func(self._draw)
+
+    def set_color(self, r: float, g: float, b: float):
+        self.rgba = (r, g, b, 1.0)
+        self.queue_draw()
+
+    def _draw(self, _area, cr, w: int, h: int):
+        r, g, b, _ = self.rgba
+        radius = min(w, h) / 2 - 3
+        cx, cy = w / 2, h / 2
+        cr.set_source_rgb(r, g, b)
+        cr.arc(cx, cy, radius, 0, 6.2832)
+        cr.fill()
+        cr.set_source_rgba(0, 0.706, 0.847, 0.42)
+        cr.set_line_width(2.5)
+        cr.arc(cx, cy, radius, 0, 6.2832)
+        cr.stroke()
+
+
+# ── App ───────────────────────────────────────────────────────────────────────
+
+class ColorApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+        self.window = None
+        self._current: tuple[float, float, float] = DEFAULT[:3]
+        self._palette: list[tuple[float, float, float]] = []
+        self._chooser: Gtk.ColorChooserWidget | None = None
+        self._hex_entry: Gtk.Entry | None = None
+        self._swatch: Swatch | None = None
+        self._hex_val = self._rgb_val = self._hsl_val = None
+        self._palette_flow: Gtk.FlowBox | None = None
+        self._suppress_signal = False
+
+    def do_activate(self):
+        if self.window:
+            self.window.present()
+            return
+        apply_css()
+        self._load_palette()
+        self._build()
+        self.window.present()
+
+    # ── Persistence ───────────────────────────────────────────────────────
+
+    def _load_palette(self):
+        try:
+            if PALETTE_FILE.exists():
+                self._palette = [tuple(c) for c in json.loads(PALETTE_FILE.read_text())]
+        except Exception:
+            self._palette = []
+
+    def _save_palette(self):
+        try:
+            PALETTE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            PALETTE_FILE.write_text(json.dumps(self._palette))
+        except Exception:
+            pass
+
+    def _add_to_palette(self, rgb: tuple[float, float, float]):
+        if rgb in self._palette:
+            self._palette.remove(rgb)
+        self._palette.insert(0, rgb)
+        self._palette = self._palette[:MAX_PALETTE]
+        self._save_palette()
+        self._refresh_palette()
+
+    # ── Build UI ──────────────────────────────────────────────────────────
+
+    def _build(self):
+        self.window = Adw.ApplicationWindow(application=self)
+        self.window.set_title("AlexOS Color")
+        self.window.set_default_size(700, 560)
+
+        header = Adw.HeaderBar()
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=16)
+        outer.set_margin_top(16)
+        outer.set_margin_bottom(16)
+        outer.set_margin_start(16)
+        outer.set_margin_end(16)
+
+        # ── Left: GTK color chooser ───────────────────────────────────────
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        left.set_hexpand(True)
+
+        self._chooser = Gtk.ColorChooserWidget()
+        self._chooser.set_use_alpha(False)
+        self._chooser.connect("notify::rgba", self._on_chooser_changed)
+        self._set_chooser_color(*DEFAULT[:3])
+        left.append(self._chooser)
+
+        # Hex input row
+        hex_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+
+        self._hex_entry = Gtk.Entry()
+        self._hex_entry.set_placeholder_text("#00b4d8")
+        self._hex_entry.set_max_length(7)
+        self._hex_entry.set_hexpand(True)
+        self._hex_entry.connect("activate", self._on_hex_submit)
+        hex_row.append(self._hex_entry)
+
+        go = Gtk.Button(label="Apply")
+        go.add_css_class("suggested-action")
+        go.connect("clicked", self._on_hex_submit)
+        hex_row.append(go)
+
+        save = Gtk.Button(label="Save to Palette")
+        save.connect("clicked", lambda *_: self._add_to_palette(self._current))
+        hex_row.append(save)
+
+        left.append(hex_row)
+        outer.append(left)
+
+        # ── Right: swatch + values + palette ─────────────────────────────
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        right.set_size_request(240, -1)
+
+        self._swatch = Swatch(size=96)
+        self._swatch.set_halign(Gtk.Align.CENTER)
+        right.append(self._swatch)
+
+        # Value card
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        card.add_css_class("value-card")
+
+        self._hex_val = self._value_row(card, "HEX", rgb_to_hex(*DEFAULT[:3]))
+        self._rgb_val = self._value_row(card, "RGB", "0, 180, 216")
+        self._hsl_val = self._value_row(card, "HSL", "194°  100%  42%")
+        right.append(card)
+
+        # Palette section
+        pal_lbl = Gtk.Label(label="SAVED COLORS")
+        pal_lbl.add_css_class("section-label")
+        pal_lbl.set_xalign(0)
+        pal_lbl.set_margin_top(4)
+        right.append(pal_lbl)
+
+        clr_btn = Gtk.Button(label="Clear Palette")
+        clr_btn.add_css_class("flat")
+        clr_btn.connect("clicked", self._on_clear_palette)
+        right.append(clr_btn)
+
+        pal_scroll = Gtk.ScrolledWindow()
+        pal_scroll.set_vexpand(True)
+        pal_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+        self._palette_flow = Gtk.FlowBox()
+        self._palette_flow.set_selection_mode(Gtk.SelectionMode.NONE)
+        self._palette_flow.set_column_spacing(6)
+        self._palette_flow.set_row_spacing(6)
+        self._palette_flow.set_max_children_per_line(6)
+        self._palette_flow.set_homogeneous(True)
+        pal_scroll.set_child(self._palette_flow)
+        right.append(pal_scroll)
+
+        outer.append(right)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        root.append(header)
+        root.append(outer)
+        self.window.set_content(root)
+
+        self._refresh_palette()
+        self._update_values(*DEFAULT[:3])
+
+    def _value_row(self, parent: Gtk.Box, label: str, text: str) -> Gtk.Label:
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.set_margin_bottom(4)
+
+        lbl = Gtk.Label(label=label)
+        lbl.add_css_class("color-label")
+        lbl.set_xalign(0)
+        row.append(lbl)
+
+        val = Gtk.Label(label=text)
+        val.add_css_class("color-value")
+        val.set_hexpand(True)
+        val.set_xalign(0)
+        val.set_selectable(True)
+        row.append(val)
+
+        copy = Gtk.Button(label="⎘")
+        copy.add_css_class("flat")
+        copy.set_tooltip_text("Copy to clipboard")
+        copy.connect("clicked", lambda _b, v=val: self._copy(v.get_text()))
+        row.append(copy)
+
+        parent.append(row)
+        return val
+
+    # ── Color logic ───────────────────────────────────────────────────────
+
+    def _set_chooser_color(self, r: float, g: float, b: float):
+        rgba = Gdk.RGBA()
+        rgba.red, rgba.green, rgba.blue, rgba.alpha = r, g, b, 1.0
+        self._chooser.set_rgba(rgba)
+
+    def _on_chooser_changed(self, chooser, _param):
+        if self._suppress_signal:
+            return
+        rgba = chooser.get_rgba()
+        r, g, b = rgba.red, rgba.green, rgba.blue
+        self._current = (r, g, b)
+        self._update_values(r, g, b)
+        if self._hex_entry:
+            self._hex_entry.set_text(rgb_to_hex(r, g, b))
+
+    def _update_values(self, r: float, g: float, b: float):
+        if self._swatch:
+            self._swatch.set_color(r, g, b)
+        hex_str = rgb_to_hex(r, g, b)
+        ri, gi, bi = int(r * 255), int(g * 255), int(b * 255)
+        h, s, l = rgb_to_hsl(r, g, b)
+        if self._hex_val:
+            self._hex_val.set_text(hex_str)
+        if self._rgb_val:
+            self._rgb_val.set_text(f"{ri}, {gi}, {bi}")
+        if self._hsl_val:
+            self._hsl_val.set_text(f"{h:.0f}°  {s:.0f}%  {l:.0f}%")
+
+    def _on_hex_submit(self, *_):
+        text = self._hex_entry.get_text().strip()
+        if not text.startswith("#"):
+            text = "#" + text
+        rgb = hex_to_rgb(text)
+        if rgb:
+            self._current = rgb
+            self._suppress_signal = True
+            self._set_chooser_color(*rgb)
+            self._suppress_signal = False
+            self._update_values(*rgb)
+
+    # ── Palette ───────────────────────────────────────────────────────────
+
+    def _refresh_palette(self):
+        while self._palette_flow.get_first_child():
+            self._palette_flow.remove(self._palette_flow.get_first_child())
+
+        for color in self._palette:
+            r, g, b = color[0], color[1], color[2]
+            da = Gtk.DrawingArea()
+            da.set_content_width(32)
+            da.set_content_height(32)
+            da.set_draw_func(lambda area, cr, w, h, r=r, g=g, b=b: self._draw_swatch(cr, w, h, r, g, b))
+            da.set_tooltip_text(rgb_to_hex(r, g, b))
+
+            click = Gtk.GestureClick()
+            click.connect("pressed", lambda _g, _n, _x, _y, r=r, g=g, b=b: self._pick(r, g, b))
+            da.add_controller(click)
+
+            self._palette_flow.append(da)
+
+    def _draw_swatch(self, cr, w: int, h: int, r: float, g: float, b: float):
+        radius = min(w, h) / 2 - 1
+        cr.set_source_rgb(r, g, b)
+        cr.arc(w / 2, h / 2, radius, 0, 6.2832)
+        cr.fill()
+        cr.set_source_rgba(0, 0.706, 0.847, 0.28)
+        cr.set_line_width(1.5)
+        cr.arc(w / 2, h / 2, radius, 0, 6.2832)
+        cr.stroke()
+
+    def _pick(self, r: float, g: float, b: float):
+        self._current = (r, g, b)
+        self._suppress_signal = True
+        self._set_chooser_color(r, g, b)
+        self._suppress_signal = False
+        self._update_values(r, g, b)
+        if self._hex_entry:
+            self._hex_entry.set_text(rgb_to_hex(r, g, b))
+
+    def _on_clear_palette(self, *_):
+        self._palette = []
+        self._save_palette()
+        self._refresh_palette()
+
+    def _copy(self, text: str):
+        d = Gdk.Display.get_default()
+        if d:
+            d.get_clipboard().set(text)
+
+
+def main():
+    app = ColorApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

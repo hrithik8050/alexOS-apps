@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""AlexOS Calc — blueprint-themed scientific calculator."""
+
+import math
+import sys
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gtk
+
+
+APP_ID = "os.alex.calc"
+
+APP_CSS = b"""
+window { background: #0a1929; color: #e0fbfc; }
+headerbar {
+  background: rgba(8,15,28,0.97);
+  border-bottom: 1px solid rgba(0,180,216,0.14);
+  color: #e0fbfc;
+}
+.display-box {
+  background: #060f1c;
+  border: 1px solid rgba(0,180,216,0.18);
+  border-radius: 10px;
+}
+.display-expr {
+  font-family: Monospace, monospace;
+  font-size: 13px;
+  color: #4a7a8f;
+}
+.display-result {
+  font-family: Monospace, monospace;
+  font-size: 40px;
+  font-weight: 700;
+  color: #e0fbfc;
+}
+button {
+  border-radius: 8px;
+  min-height: 54px;
+  font-size: 18px;
+  font-weight: 600;
+  border: 1px solid rgba(0,180,216,0.10);
+  background: rgba(0,180,216,0.05);
+  color: #b9c7d6;
+}
+button:hover { background: rgba(0,180,216,0.14); color: #e0fbfc; }
+button.op {
+  background: rgba(0,180,216,0.10);
+  color: #7dd3fc;
+  border-color: rgba(0,180,216,0.20);
+}
+button.op:hover { background: rgba(0,180,216,0.22); color: #e0fbfc; }
+button.accent {
+  background: linear-gradient(135deg, #005e80, #00b4d8);
+  color: #ffffff;
+  border-color: rgba(0,180,216,0.30);
+  box-shadow: 0 2px 14px rgba(0,180,216,0.22);
+  font-size: 22px;
+}
+button.accent:hover { background: linear-gradient(135deg, #0076a0, #00ccf5); }
+button.clear {
+  background: rgba(239,68,68,0.10);
+  color: #fca5a5;
+  border-color: rgba(239,68,68,0.20);
+}
+button.clear:hover { background: rgba(239,68,68,0.20); }
+button.sci {
+  font-size: 13px;
+  min-height: 38px;
+  background: rgba(0,180,216,0.04);
+  color: #5a8294;
+  border-color: rgba(0,180,216,0.08);
+  border-radius: 6px;
+}
+button.sci:hover { background: rgba(0,180,216,0.11); color: #7dd3fc; }
+"""
+
+SAFE_MATH = {
+    "sin": math.sin, "cos": math.cos, "tan": math.tan,
+    "asin": math.asin, "acos": math.acos, "atan": math.atan,
+    "log": math.log10, "ln": math.log, "sqrt": math.sqrt,
+    "pi": math.pi, "e": math.e, "abs": abs,
+    "__builtins__": {},
+}
+
+SCI_ROWS = [
+    [("sin",  "sin("),  ("cos",  "cos("),  ("tan",  "tan("),
+     ("log",  "log("),  ("ln",   "ln("),   ("√",    "sqrt(")],
+    [("π",    "pi"),    ("e",    "e"),      ("x²",   "**2"),
+     ("x³",   "**3"),  ("xʸ",   "**"),    ("1/x",  "1/(")],
+]
+
+MAIN_ROWS = [
+    [("C", "clear"), ("±", "op"), ("%", "op"),  ("÷", "op")],
+    [("7", ""),      ("8", ""),   ("9", ""),    ("×", "op")],
+    [("4", ""),      ("5", ""),   ("6", ""),    ("−", "op")],
+    [("1", ""),      ("2", ""),   ("3", ""),    ("+", "op")],
+    [("0", ""),      (".", ""),   ("⌫", "op"), ("=", "accent")],
+]
+
+SYM_TO_OP = {"÷": "/", "×": "*", "−": "-"}
+
+
+def apply_css():
+    p = Gtk.CssProvider()
+    p.load_from_data(APP_CSS)
+    d = Gdk.Display.get_default()
+    if d:
+        Gtk.StyleContext.add_provider_for_display(d, p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def fmt(val: float) -> str:
+    if val == int(val) and abs(val) < 1e15:
+        return str(int(val))
+    return f"{val:.10g}"
+
+
+def safe_eval(expr: str) -> float | None:
+    if not expr or expr[-1] in "+-*/(":
+        return None
+    try:
+        result = eval(expr, {"__builtins__": {}}, SAFE_MATH)
+        if isinstance(result, (int, float)) and not isinstance(result, complex):
+            return float(result)
+        return None
+    except Exception:
+        return None
+
+
+def pretty(expr: str) -> str:
+    return (expr
+            .replace("**", "^")
+            .replace("*",  "×")
+            .replace("/",  "÷")
+            .replace("pi", "π"))
+
+
+class CalcApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+        self.window = None
+        self.expr = ""
+        self._expr_lbl = None
+        self._result_lbl = None
+
+    def do_activate(self):
+        if self.window:
+            self.window.present()
+            return
+        apply_css()
+        self._build()
+        self.window.present()
+
+    def _build(self):
+        self.window = Adw.ApplicationWindow(application=self)
+        self.window.set_title("AlexOS Calc")
+        self.window.set_default_size(380, 640)
+        self.window.set_resizable(False)
+
+        header = Adw.HeaderBar()
+
+        # ── Display ───────────────────────────────────────────────────────
+        self._expr_lbl = Gtk.Label(label="")
+        self._expr_lbl.add_css_class("display-expr")
+        self._expr_lbl.set_xalign(1)
+        self._expr_lbl.set_ellipsize(1)  # start
+        self._expr_lbl.set_hexpand(True)
+
+        self._result_lbl = Gtk.Label(label="0")
+        self._result_lbl.add_css_class("display-result")
+        self._result_lbl.set_xalign(1)
+        self._result_lbl.set_ellipsize(3)  # end
+        self._result_lbl.set_hexpand(True)
+
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        inner.set_margin_top(14)
+        inner.set_margin_bottom(14)
+        inner.set_margin_start(16)
+        inner.set_margin_end(16)
+        inner.append(self._expr_lbl)
+        inner.append(self._result_lbl)
+
+        display = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        display.add_css_class("display-box")
+        display.set_margin_top(12)
+        display.set_margin_bottom(8)
+        display.set_margin_start(12)
+        display.set_margin_end(12)
+        display.append(inner)
+
+        # ── Scientific rows ───────────────────────────────────────────────
+        sci = Gtk.Grid()
+        sci.set_column_spacing(5)
+        sci.set_row_spacing(5)
+        sci.set_column_homogeneous(True)
+        sci.set_margin_start(12)
+        sci.set_margin_end(12)
+        sci.set_margin_bottom(6)
+
+        for row, buttons in enumerate(SCI_ROWS):
+            for col, (lbl, ins) in enumerate(buttons):
+                b = Gtk.Button(label=lbl)
+                b.add_css_class("sci")
+                b.connect("clicked", lambda _b, v=ins: self._insert(v))
+                sci.attach(b, col, row, 1, 1)
+
+        # ── Main keypad ───────────────────────────────────────────────────
+        pad = Gtk.Grid()
+        pad.set_column_spacing(8)
+        pad.set_row_spacing(8)
+        pad.set_column_homogeneous(True)
+        pad.set_row_homogeneous(True)
+        pad.set_vexpand(True)
+        pad.set_margin_start(12)
+        pad.set_margin_end(12)
+        pad.set_margin_bottom(14)
+
+        for row, buttons in enumerate(MAIN_ROWS):
+            for col, (lbl, style) in enumerate(buttons):
+                b = Gtk.Button(label=lbl)
+                if style:
+                    b.add_css_class(style)
+                b.connect("clicked", lambda _b, k=lbl: self._on_key(k))
+                pad.attach(b, col, row, 1, 1)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        root.append(header)
+        root.append(display)
+        root.append(sci)
+        root.append(pad)
+        self.window.set_content(root)
+
+        ek = Gtk.EventControllerKey()
+        ek.connect("key-pressed", self._key_pressed)
+        self.window.add_controller(ek)
+
+    # ── Logic ─────────────────────────────────────────────────────────────
+
+    def _insert(self, text: str):
+        self.expr += text
+        self._refresh()
+
+    def _on_key(self, key: str):
+        if key == "C":
+            self.expr = ""
+            self._result_lbl.set_text("0")
+            self._expr_lbl.set_text("")
+            return
+
+        if key == "⌫":
+            self.expr = self.expr[:-1]
+            self._refresh()
+            return
+
+        if key == "=":
+            result = safe_eval(self.expr)
+            if result is not None:
+                self._expr_lbl.set_text(pretty(self.expr) + " =")
+                self.expr = fmt(result)
+                self._result_lbl.set_text(fmt(result))
+            else:
+                self._result_lbl.set_text("Error")
+                self._expr_lbl.set_text(pretty(self.expr))
+                self.expr = ""
+            return
+
+        if key == "±":
+            if self.expr.startswith("-(") and self.expr.endswith(")"):
+                self.expr = self.expr[2:-1]
+            elif self.expr:
+                self.expr = f"-({self.expr})"
+            self._refresh()
+            return
+
+        if key == "%":
+            self.expr += "/100"
+            self._refresh()
+            return
+
+        self.expr += SYM_TO_OP.get(key, key)
+        self._refresh()
+
+    def _refresh(self):
+        result = safe_eval(self.expr)
+        self._expr_lbl.set_text(pretty(self.expr))
+        if result is not None:
+            self._result_lbl.set_text(fmt(result))
+        else:
+            self._result_lbl.set_text(self.expr.replace("*", "×").replace("/", "÷").replace("pi", "π") or "0")
+
+    def _key_pressed(self, _ctrl, keyval, _code, _state):
+        KEY_MAP = {
+            Gdk.KEY_0: "0", Gdk.KEY_1: "1", Gdk.KEY_2: "2", Gdk.KEY_3: "3",
+            Gdk.KEY_4: "4", Gdk.KEY_5: "5", Gdk.KEY_6: "6", Gdk.KEY_7: "7",
+            Gdk.KEY_8: "8", Gdk.KEY_9: "9",
+            Gdk.KEY_KP_0: "0", Gdk.KEY_KP_1: "1", Gdk.KEY_KP_2: "2",
+            Gdk.KEY_KP_3: "3", Gdk.KEY_KP_4: "4", Gdk.KEY_KP_5: "5",
+            Gdk.KEY_KP_6: "6", Gdk.KEY_KP_7: "7", Gdk.KEY_KP_8: "8",
+            Gdk.KEY_KP_9: "9",
+            Gdk.KEY_period: ".",     Gdk.KEY_KP_Decimal: ".",
+            Gdk.KEY_plus: "+",       Gdk.KEY_KP_Add: "+",
+            Gdk.KEY_minus: "−",      Gdk.KEY_KP_Subtract: "−",
+            Gdk.KEY_asterisk: "×",   Gdk.KEY_KP_Multiply: "×",
+            Gdk.KEY_slash: "÷",      Gdk.KEY_KP_Divide: "÷",
+            Gdk.KEY_Return: "=",     Gdk.KEY_KP_Enter: "=",
+            Gdk.KEY_BackSpace: "⌫", Gdk.KEY_Escape: "C",
+            Gdk.KEY_percent: "%",
+        }
+        if keyval in KEY_MAP:
+            self._on_key(KEY_MAP[keyval])
+            return True
+        return False
+
+
+def main():
+    app = CalcApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

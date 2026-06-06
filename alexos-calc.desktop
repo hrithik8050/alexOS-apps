@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=AlexOS Calc
+Comment=Blueprint-themed scientific calculator
+Exec=/usr/local/bin/alexos-calc
+Icon=alexos-calc
+Terminal=false
+Type=Application
+Categories=Utility;Calculator;
+StartupNotify=true
+StartupWMClass=alexos-calc

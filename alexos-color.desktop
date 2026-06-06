@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=AlexOS Color
+Comment=Color picker and saved palette tool
+Exec=/usr/local/bin/alexos-color
+Icon=alexos-color
+Terminal=false
+Type=Application
+Categories=Graphics;
+StartupNotify=true
+StartupWMClass=alexos-color

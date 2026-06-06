@@ -1,0 +1,440 @@
+#!/usr/bin/env python3
+"""AlexOS Timer — blueprint-themed Pomodoro & project session timer."""
+
+import math
+import sys
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, GLib, Gtk
+
+
+APP_ID = "os.alex.timer"
+
+APP_CSS = b"""
+window { background: #0a1929; color: #e0fbfc; }
+headerbar {
+  background: rgba(8,15,28,0.97);
+  border-bottom: 1px solid rgba(0,180,216,0.14);
+  color: #e0fbfc;
+}
+button {
+  border-radius: 8px; color: #94c8da;
+  border: 1px solid rgba(0,180,216,0.12);
+  background: rgba(0,180,216,0.05);
+  min-height: 40px; padding: 0 18px; font-weight: 700; font-size: 15px;
+}
+button:hover { background: rgba(0,180,216,0.13); color: #e0fbfc; }
+button.suggested-action {
+  background: linear-gradient(135deg,#005e80,#00b4d8);
+  color:#fff; border-color:rgba(0,180,216,0.3);
+  box-shadow: 0 2px 14px rgba(0,180,216,0.22);
+  min-width: 120px;
+}
+button.suggested-action:hover {
+  background: linear-gradient(135deg,#0076a0,#00ccf5);
+}
+button.mode { min-height:32px; font-size:13px; border-radius:6px; }
+button.mode.active {
+  background: rgba(0,180,216,0.16); color: #00b4d8;
+  border-color: rgba(0,180,216,0.38);
+}
+button.flat { background: transparent; border-color: transparent; }
+button.flat:hover { background: rgba(0,180,216,0.10); }
+separator { background: rgba(0,180,216,0.10); min-width:1px; min-height:1px; }
+.time-label {
+  font-family: Monospace, monospace;
+  font-size: 60px;
+  font-weight: 700;
+  color: #e0fbfc;
+}
+.phase-label {
+  font-size: 15px;
+  font-weight: 700;
+  color: #7dd3fc;
+  letter-spacing: 2px;
+}
+.session-count {
+  font-size: 13px;
+  color: #4a7a8f;
+  font-family: Monospace, monospace;
+}
+.custom-label {
+  font-size: 11px; font-weight: 700;
+  color: #4a7a8f; letter-spacing: 1px;
+}
+spinbutton {
+  background: rgba(0,180,216,0.05); border: 1px solid rgba(0,180,216,0.18);
+  color: #e0fbfc; border-radius:6px; min-height:36px; min-width:80px;
+  font-family: Monospace, monospace; font-size: 16px;
+}
+"""
+
+# ── Timer modes ───────────────────────────────────────────────────────────────
+
+MODES = {
+    "Pomodoro": {"work": 25, "break": 5, "long_break": 15, "long_every": 4},
+    "Short":    {"work": 10, "break": 3, "long_break":  0, "long_every": 0},
+    "Custom":   {"work":  0, "break": 0, "long_break":  0, "long_every": 0},
+}
+
+PHASE_COLORS = {
+    "WORK":       "#00b4d8",
+    "BREAK":      "#34d399",
+    "LONG BREAK": "#fbbf24",
+    "PAUSED":     "#5a8294",
+    "DONE":       "#34d399",
+}
+
+
+def apply_css():
+    p = Gtk.CssProvider()
+    p.load_from_data(APP_CSS)
+    d = Gdk.Display.get_default()
+    if d:
+        Gtk.StyleContext.add_provider_for_display(d, p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+# ── Circular progress widget ──────────────────────────────────────────────────
+
+class ClockFace(Gtk.DrawingArea):
+    """Blueprint clock face with an arc progress ring."""
+
+    SIZE = 260
+
+    def __init__(self):
+        super().__init__()
+        self.progress = 0.0       # 0.0–1.0 remaining fraction
+        self.phase_color = "#00b4d8"
+        self.paused = False
+        self.set_content_width(self.SIZE)
+        self.set_content_height(self.SIZE)
+        self.set_draw_func(self._draw)
+
+    def set_state(self, progress: float, color: str, paused: bool = False):
+        self.progress = max(0.0, min(1.0, progress))
+        self.phase_color = color
+        self.paused = paused
+        self.queue_draw()
+
+    def _parse(self, h: str) -> tuple[float, float, float]:
+        h = h.lstrip("#")
+        return int(h[:2], 16) / 255, int(h[2:4], 16) / 255, int(h[4:], 16) / 255
+
+    def _draw(self, _area, cr, w: int, h: int):
+        cx, cy = w / 2, h / 2
+        R = min(w, h) / 2 - 14
+        r, g, b = self._parse(self.phase_color)
+
+        # Background
+        cr.set_source_rgb(0.024, 0.059, 0.110)
+        cr.paint()
+
+        # Blueprint concentric guide circles
+        for factor in (0.55, 0.75, 0.92):
+            cr.set_source_rgba(0, 0.706, 0.847, 0.05)
+            cr.set_line_width(1)
+            cr.arc(cx, cy, R * factor, 0, 6.2832)
+            cr.stroke()
+
+        # Blueprint crosshairs
+        cr.set_source_rgba(0, 0.706, 0.847, 0.06)
+        cr.set_line_width(1)
+        cr.move_to(cx - R * 1.05, cy); cr.line_to(cx + R * 1.05, cy)
+        cr.move_to(cx, cy - R * 1.05); cr.line_to(cx, cy + R * 1.05)
+        cr.stroke()
+
+        # Track ring (background)
+        cr.set_source_rgba(r, g, b, 0.10)
+        cr.set_line_width(12)
+        cr.arc(cx, cy, R, -math.pi / 2, -math.pi / 2 + 6.2832)
+        cr.stroke()
+
+        # Progress arc
+        if self.progress > 0.001:
+            angle_end = -math.pi / 2 + 6.2832 * self.progress
+            cr.set_source_rgba(r, g, b, 0.90 if not self.paused else 0.45)
+            cr.set_line_width(12)
+            cr.set_line_cap(1)  # round
+            cr.arc(cx, cy, R, -math.pi / 2, angle_end)
+            cr.stroke()
+
+            # Dot at tip
+            dot_x = cx + R * math.cos(angle_end)
+            dot_y = cy + R * math.sin(angle_end)
+            cr.arc(dot_x, dot_y, 7, 0, 6.2832)
+            cr.set_source_rgba(r, g, b, 1.0 if not self.paused else 0.5)
+            cr.fill()
+
+        # Inner glow
+        cr.set_source_rgba(r, g, b, 0.05)
+        cr.arc(cx, cy, R * 0.78, 0, 6.2832)
+        cr.fill()
+
+
+# ── App ───────────────────────────────────────────────────────────────────────
+
+class TimerApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+        self.window = None
+        self._mode = "Pomodoro"
+        self._mode_btns: dict[str, Gtk.Button] = {}
+        self._phase = "WORK"
+        self._total_secs = 0
+        self._remaining = 0
+        self._sessions = 0
+        self._running = False
+        self._timer_id: int | None = None
+        self._clock: ClockFace | None = None
+        self._time_lbl: Gtk.Label | None = None
+        self._phase_lbl: Gtk.Label | None = None
+        self._session_lbl: Gtk.Label | None = None
+        self._start_btn: Gtk.Button | None = None
+        self._custom_work: Gtk.SpinButton | None = None
+        self._custom_break: Gtk.SpinButton | None = None
+
+    def do_activate(self):
+        if self.window:
+            self.window.present()
+            return
+        apply_css()
+        self._build()
+        self._set_mode("Pomodoro")
+        self.window.present()
+
+    def _build(self):
+        self.window = Adw.ApplicationWindow(application=self)
+        self.window.set_title("AlexOS Timer")
+        self.window.set_default_size(440, 580)
+        self.window.set_resizable(False)
+
+        header = Adw.HeaderBar()
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        outer.set_margin_top(20)
+        outer.set_margin_bottom(24)
+        outer.set_margin_start(24)
+        outer.set_margin_end(24)
+
+        # ── Mode buttons ──────────────────────────────────────────────────
+        mode_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        mode_row.set_halign(Gtk.Align.CENTER)
+        for name in MODES:
+            b = Gtk.Button(label=name)
+            b.add_css_class("mode")
+            b.connect("clicked", lambda _b, n=name: self._set_mode(n))
+            self._mode_btns[name] = b
+            mode_row.append(b)
+        outer.append(mode_row)
+
+        # ── Custom mode inputs ────────────────────────────────────────────
+        self._custom_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self._custom_row.set_halign(Gtk.Align.CENTER)
+        self._custom_row.set_visible(False)
+
+        for label, attr in [("Work (min)", "_custom_work"), ("Break (min)", "_custom_break")]:
+            vb = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            lbl = Gtk.Label(label=label.upper())
+            lbl.add_css_class("custom-label")
+            vb.append(lbl)
+            spin = Gtk.SpinButton()
+            spin.set_adjustment(Gtk.Adjustment(value=25 if "Work" in label else 5,
+                                               lower=1, upper=120, step_increment=1))
+            spin.set_digits(0)
+            spin.connect("value-changed", self._on_custom_changed)
+            setattr(self, attr, spin)
+            vb.append(spin)
+            self._custom_row.append(vb)
+
+        outer.append(self._custom_row)
+
+        # ── Clock face ────────────────────────────────────────────────────
+        self._clock = ClockFace()
+        self._clock.set_halign(Gtk.Align.CENTER)
+
+        # Labels overlaid on clock via absolute positioning isn't trivial in GTK4;
+        # we put them in a centered VBox below instead.
+        overlay = Gtk.Overlay()
+        overlay.set_child(self._clock)
+        overlay.set_halign(Gtk.Align.CENTER)
+
+        # Center label box floated over clock
+        center = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        center.set_halign(Gtk.Align.CENTER)
+        center.set_valign(Gtk.Align.CENTER)
+
+        self._phase_lbl = Gtk.Label(label="WORK")
+        self._phase_lbl.add_css_class("phase-label")
+        center.append(self._phase_lbl)
+
+        self._time_lbl = Gtk.Label(label="25:00")
+        self._time_lbl.add_css_class("time-label")
+        center.append(self._time_lbl)
+
+        self._session_lbl = Gtk.Label(label="Session 0")
+        self._session_lbl.add_css_class("session-count")
+        center.append(self._session_lbl)
+
+        overlay.add_overlay(center)
+        outer.append(overlay)
+
+        # ── Controls ──────────────────────────────────────────────────────
+        ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        ctrl.set_halign(Gtk.Align.CENTER)
+
+        self._start_btn = Gtk.Button(label="Start")
+        self._start_btn.add_css_class("suggested-action")
+        self._start_btn.connect("clicked", self._toggle)
+        ctrl.append(self._start_btn)
+
+        reset_btn = Gtk.Button(label="Reset")
+        reset_btn.connect("clicked", self._reset)
+        ctrl.append(reset_btn)
+
+        skip_btn = Gtk.Button(label="Skip")
+        skip_btn.add_css_class("flat")
+        skip_btn.connect("clicked", self._skip)
+        ctrl.append(skip_btn)
+
+        outer.append(ctrl)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        root.append(header)
+        root.append(outer)
+        self.window.set_content(root)
+
+    # ── Mode logic ────────────────────────────────────────────────────────
+
+    def _set_mode(self, name: str):
+        if self._running:
+            self._stop()
+        self._mode = name
+        for n, b in self._mode_btns.items():
+            b.remove_css_class("active")
+            if n == name:
+                b.add_css_class("active")
+        self._custom_row.set_visible(name == "Custom")
+        self._sessions = 0
+        self._phase = "WORK"
+        self._load_phase()
+
+    def _on_custom_changed(self, *_):
+        if self._mode == "Custom" and not self._running:
+            self._load_phase()
+
+    def _work_secs(self) -> int:
+        if self._mode == "Custom":
+            return int(self._custom_work.get_value()) * 60
+        return MODES[self._mode]["work"] * 60
+
+    def _break_secs(self) -> int:
+        if self._mode == "Custom":
+            return int(self._custom_break.get_value()) * 60
+        cfg = MODES[self._mode]
+        if cfg["long_every"] and self._sessions > 0 and self._sessions % cfg["long_every"] == 0:
+            return cfg["long_break"] * 60
+        return cfg["break"] * 60
+
+    def _load_phase(self):
+        if self._phase == "WORK":
+            self._total_secs = self._work_secs()
+        else:
+            self._total_secs = self._break_secs()
+        self._remaining = self._total_secs
+        self._update_display()
+
+    def _phase_name(self) -> str:
+        if self._phase != "WORK":
+            cfg = MODES.get(self._mode, {})
+            long_every = cfg.get("long_every", 0)
+            if long_every and self._sessions % long_every == 0:
+                return "LONG BREAK"
+        return self._phase
+
+    # ── Timer control ─────────────────────────────────────────────────────
+
+    def _toggle(self, *_):
+        if self._running:
+            self._pause()
+        else:
+            self._start()
+
+    def _start(self):
+        self._running = True
+        self._start_btn.set_label("Pause")
+        if self._timer_id is None:
+            self._timer_id = GLib.timeout_add(1000, self._tick)
+
+    def _pause(self):
+        self._running = False
+        self._start_btn.set_label("Resume")
+        self._update_display()
+
+    def _stop(self):
+        self._running = False
+        self._start_btn.set_label("Start")
+        if self._timer_id is not None:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = None
+
+    def _reset(self, *_):
+        self._stop()
+        self._sessions = 0
+        self._phase = "WORK"
+        self._load_phase()
+        self._start_btn.set_label("Start")
+
+    def _skip(self, *_):
+        self._stop()
+        self._advance_phase()
+        self._start_btn.set_label("Start")
+
+    def _tick(self) -> bool:
+        if not self._running:
+            return True
+        self._remaining -= 1
+        if self._remaining <= 0:
+            self._advance_phase()
+            return True
+        self._update_display()
+        return True
+
+    def _advance_phase(self):
+        if self._phase == "WORK":
+            self._sessions += 1
+            self._phase = "BREAK"
+        else:
+            self._phase = "WORK"
+        self._load_phase()
+        self._start()  # auto-start next phase
+
+    # ── Display ───────────────────────────────────────────────────────────
+
+    def _update_display(self):
+        m, s = divmod(max(0, self._remaining), 60)
+        self._time_lbl.set_text(f"{m:02d}:{s:02d}")
+
+        phase_name = self._phase_name()
+        display = phase_name if self._running else ("PAUSED" if self._remaining < self._total_secs else phase_name)
+        self._phase_lbl.set_text(display)
+        color = PHASE_COLORS.get(display, PHASE_COLORS[phase_name])
+
+        progress = self._remaining / self._total_secs if self._total_secs else 0
+        self._clock.set_state(progress, color, paused=not self._running and self._remaining < self._total_secs)
+        self._session_lbl.set_text(f"Session {self._sessions}")
+
+        # Color the time label
+        # GTK label colors via CSS are applied per-widget; we use markup for color
+        self._phase_lbl.set_markup(f'<span foreground="{color}">{display}</span>')
+
+
+def main():
+    app = TimerApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

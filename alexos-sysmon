@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""AlexOS SysMon — blueprint-themed system monitor with live graphs."""
+
+import os
+import sys
+import time
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, GLib, Gtk
+
+
+APP_ID = "os.alex.sysmon"
+HISTORY = 90   # data points to keep per graph
+TICK_MS = 1000  # update interval in milliseconds
+
+APP_CSS = b"""
+window { background: #0a1929; color: #e0fbfc; }
+headerbar {
+  background: rgba(8,15,28,0.97);
+  border-bottom: 1px solid rgba(0,180,216,0.14);
+  color: #e0fbfc;
+}
+scrollbar slider {
+  background: rgba(0,180,216,0.18); border-radius:4px;
+  min-width:5px; min-height:5px; margin:2px;
+}
+scrollbar slider:hover { background: rgba(0,180,216,0.32); }
+scrolledwindow { background: transparent; }
+.metric-card {
+  background: #060f1c;
+  border: 1px solid rgba(0,180,216,0.14);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.graph-card {
+  background: #060f1c;
+  border: 1px solid rgba(0,180,216,0.14);
+  border-radius: 10px;
+}
+.metric-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #4a7a8f;
+  letter-spacing: 2px;
+}
+.metric-value {
+  font-family: Monospace, monospace;
+  font-size: 26px;
+  font-weight: 700;
+  color: #e0fbfc;
+}
+.metric-sub {
+  font-size: 12px;
+  color: #4a7a8f;
+  font-family: Monospace, monospace;
+}
+.section-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #3a6070;
+  letter-spacing: 2px;
+}
+"""
+
+
+# ── System readers (no external deps, pure /proc) ─────────────────────────────
+
+def read_cpu_stat() -> tuple[int, int]:
+    """Return (active_jiffies, total_jiffies) from /proc/stat cpu0 line."""
+    try:
+        fields = list(map(int, Path("/proc/stat").read_text().split("\n")[0].split()[1:]))
+        idle = fields[3] + (fields[4] if len(fields) > 4 else 0)
+        return sum(fields) - idle, sum(fields)
+    except Exception:
+        return 0, 1
+
+
+def read_mem() -> tuple[int, int]:
+    """Return (used_bytes, total_bytes)."""
+    try:
+        info = {}
+        for line in Path("/proc/meminfo").read_text().split("\n"):
+            if ":" in line:
+                k, v = line.split(":", 1)
+                info[k.strip()] = int(v.strip().split()[0])
+        total = info.get("MemTotal", 0) * 1024
+        avail = info.get("MemAvailable", 0) * 1024
+        return total - avail, total
+    except Exception:
+        return 0, 1
+
+
+def read_disk() -> tuple[int, int]:
+    """Return (used_bytes, total_bytes) for root filesystem."""
+    try:
+        st = os.statvfs("/")
+        total = st.f_blocks * st.f_frsize
+        free = st.f_bavail * st.f_frsize
+        return total - free, total
+    except Exception:
+        return 0, 1
+
+
+def read_net() -> tuple[int, int]:
+    """Return (total_rx_bytes, total_tx_bytes) across non-loopback ifaces."""
+    try:
+        rx = tx = 0
+        for line in Path("/proc/net/dev").read_text().split("\n")[2:]:
+            if ":" not in line:
+                continue
+            iface, data = line.split(":", 1)
+            if iface.strip() == "lo":
+                continue
+            fields = data.split()
+            rx += int(fields[0])
+            tx += int(fields[8])
+        return rx, tx
+    except Exception:
+        return 0, 0
+
+
+def fmt_bytes(n: float, decimals: int = 1) -> str:
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if abs(n) < 1024:
+            return f"{n:.{decimals}f} {unit}"
+        n /= 1024
+    return f"{n:.{decimals}f} PB"
+
+
+def apply_css():
+    p = Gtk.CssProvider()
+    p.load_from_data(APP_CSS)
+    d = Gdk.Display.get_default()
+    if d:
+        Gtk.StyleContext.add_provider_for_display(d, p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+# ── Graph widget ──────────────────────────────────────────────────────────────
+
+class Graph(Gtk.DrawingArea):
+    """Scrolling area/line chart with blueprint grid, no external deps."""
+
+    def __init__(self, color: str = "#00b4d8", fill_alpha: float = 0.13):
+        super().__init__()
+        self.data: list[float] = []
+        self.color = color
+        self.fill_alpha = fill_alpha
+        self.set_vexpand(True)
+        self.set_hexpand(True)
+        self.set_content_height(118)
+        self.set_draw_func(self._draw)
+
+    def push(self, value: float):
+        self.data.append(max(0.0, min(1.0, value)))
+        if len(self.data) > HISTORY:
+            self.data.pop(0)
+        self.queue_draw()
+
+    def _parse_color(self) -> tuple[float, float, float]:
+        h = self.color.lstrip("#")
+        return int(h[:2], 16) / 255, int(h[2:4], 16) / 255, int(h[4:], 16) / 255
+
+    def _draw(self, _area, cr, width: int, height: int):
+        # Background
+        cr.set_source_rgb(0.024, 0.059, 0.110)
+        cr.paint()
+
+        # Blueprint grid
+        cr.set_source_rgba(0, 0.706, 0.847, 0.055)
+        cr.set_line_width(1)
+        for i in range(1, 4):
+            y = height * i / 4
+            cr.move_to(0, y); cr.line_to(width, y)
+        for i in range(1, 7):
+            x = width * i / 6
+            cr.move_to(x, 0); cr.line_to(x, height)
+        cr.stroke()
+
+        # 25/50/75 % guide dashes
+        cr.set_source_rgba(0, 0.706, 0.847, 0.10)
+        cr.set_dash([3, 6])
+        for pct in (0.25, 0.5, 0.75):
+            y = height * (1 - pct)
+            cr.move_to(0, y); cr.line_to(width, y)
+        cr.stroke()
+        cr.set_dash([])
+
+        n = len(self.data)
+        if n < 2:
+            return
+
+        r, g, b = self._parse_color()
+        step = width / (HISTORY - 1)
+
+        def x_of(i: int) -> float:
+            return (HISTORY - n + i) * step
+
+        # Filled area
+        cr.move_to(x_of(0), height)
+        for i, v in enumerate(self.data):
+            cr.line_to(x_of(i), height * (1 - v))
+        cr.line_to(x_of(n - 1), height)
+        cr.close_path()
+        cr.set_source_rgba(r, g, b, self.fill_alpha)
+        cr.fill()
+
+        # Line
+        cr.move_to(x_of(0), height * (1 - self.data[0]))
+        for i, v in enumerate(self.data[1:], 1):
+            cr.line_to(x_of(i), height * (1 - v))
+        cr.set_source_rgba(r, g, b, 0.90)
+        cr.set_line_width(1.8)
+        cr.stroke()
+
+        # Current value dot
+        lx = x_of(n - 1)
+        ly = height * (1 - self.data[-1])
+        cr.arc(lx, ly, 3.5, 0, 6.2832)
+        cr.set_source_rgba(r, g, b, 1.0)
+        cr.fill()
+
+
+# ── App ───────────────────────────────────────────────────────────────────────
+
+class SysMonApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+        self.window = None
+        self._prev_cpu = (0, 0)
+        self._prev_net = (0, 0)
+        self._prev_net_t = time.monotonic()
+        self._first_tick = True
+        # Metric labels
+        self._cpu_val = self._ram_val = self._disk_val = None
+        self._net_rx = self._net_tx = None
+        # Graphs
+        self._cpu_graph = self._ram_graph = None
+
+    def do_activate(self):
+        if self.window:
+            self.window.present()
+            return
+        apply_css()
+        self._build()
+        self._prev_cpu = read_cpu_stat()
+        self._prev_net = read_net()
+        GLib.timeout_add(TICK_MS, self._tick)
+        self.window.present()
+
+    def _build(self):
+        self.window = Adw.ApplicationWindow(application=self)
+        self.window.set_title("AlexOS System Monitor")
+        self.window.set_default_size(720, 580)
+
+        header = Adw.HeaderBar()
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        outer.set_margin_top(16)
+        outer.set_margin_bottom(16)
+        outer.set_margin_start(16)
+        outer.set_margin_end(16)
+
+        # ── Metric cards row ──────────────────────────────────────────────
+        cards = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+
+        self._cpu_val  = self._card(cards, "CPU",  "—",  None)
+        self._ram_val  = self._card(cards, "RAM",  "—",  "")
+        self._disk_val = self._card(cards, "DISK", "—",  "")
+
+        # Network card (two-line)
+        net = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        net.add_css_class("metric-card")
+        net.set_hexpand(True)
+
+        t = Gtk.Label(label="NETWORK")
+        t.add_css_class("metric-title")
+        t.set_xalign(0)
+        net.append(t)
+
+        self._net_rx = Gtk.Label(label="↓  —")
+        self._net_rx.add_css_class("metric-sub")
+        self._net_rx.set_xalign(0)
+        net.append(self._net_rx)
+
+        self._net_tx = Gtk.Label(label="↑  —")
+        self._net_tx.add_css_class("metric-sub")
+        self._net_tx.set_xalign(0)
+        net.append(self._net_tx)
+
+        cards.append(net)
+        outer.append(cards)
+
+        # ── CPU graph ─────────────────────────────────────────────────────
+        outer.append(self._section("CPU USAGE"))
+        self._cpu_graph = Graph(color="#00b4d8", fill_alpha=0.12)
+        outer.append(self._graph_frame(self._cpu_graph))
+
+        # ── RAM graph ─────────────────────────────────────────────────────
+        outer.append(self._section("MEMORY USAGE"))
+        self._ram_graph = Graph(color="#34d399", fill_alpha=0.12)
+        outer.append(self._graph_frame(self._ram_graph))
+
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_vexpand(True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_child(outer)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        root.append(header)
+        root.append(scroll)
+        self.window.set_content(root)
+
+    def _card(self, parent, title, value, sub) -> Gtk.Label:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.add_css_class("metric-card")
+        box.set_hexpand(True)
+
+        t = Gtk.Label(label=title)
+        t.add_css_class("metric-title")
+        t.set_xalign(0)
+        box.append(t)
+
+        v = Gtk.Label(label=value)
+        v.add_css_class("metric-value")
+        v.set_xalign(0)
+        v.set_ellipsize(3)
+        box.append(v)
+
+        if sub is not None:
+            s = Gtk.Label(label=sub)
+            s.add_css_class("metric-sub")
+            s.set_xalign(0)
+            box.append(s)
+            # Store sub label on the value label for later update
+            v._sub = s
+        else:
+            v._sub = None
+
+        parent.append(box)
+        return v
+
+    def _section(self, text: str) -> Gtk.Label:
+        lbl = Gtk.Label(label=text)
+        lbl.add_css_class("section-label")
+        lbl.set_xalign(0)
+        lbl.set_margin_top(2)
+        return lbl
+
+    def _graph_frame(self, graph: Graph) -> Gtk.Box:
+        frame = Gtk.Box()
+        frame.add_css_class("graph-card")
+        frame.set_overflow(Gtk.Overflow.HIDDEN)
+        frame.append(graph)
+        return frame
+
+    # ── Tick ──────────────────────────────────────────────────────────────
+
+    def _tick(self) -> bool:
+        # CPU
+        cur_cpu = read_cpu_stat()
+        da = cur_cpu[0] - self._prev_cpu[0]
+        dt_cpu = cur_cpu[1] - self._prev_cpu[1]
+        cpu_pct = (da / dt_cpu * 100) if dt_cpu > 0 else 0.0
+        self._prev_cpu = cur_cpu
+        self._cpu_val.set_text(f"{cpu_pct:.1f}%")
+        self._cpu_graph.push(cpu_pct / 100)
+
+        # RAM
+        ram_used, ram_total = read_mem()
+        ram_pct = (ram_used / ram_total * 100) if ram_total else 0.0
+        self._ram_val.set_text(f"{ram_pct:.1f}%")
+        if self._ram_val._sub:
+            self._ram_val._sub.set_text(
+                f"{fmt_bytes(ram_used)} / {fmt_bytes(ram_total)}"
+            )
+        self._ram_graph.push(ram_pct / 100)
+
+        # Disk
+        disk_used, disk_total = read_disk()
+        disk_pct = (disk_used / disk_total * 100) if disk_total else 0.0
+        self._disk_val.set_text(f"{disk_pct:.1f}%")
+        if self._disk_val._sub:
+            self._disk_val._sub.set_text(
+                f"{fmt_bytes(disk_used)} / {fmt_bytes(disk_total)}"
+            )
+
+        # Network — skip first tick to avoid spurious spikes
+        now = time.monotonic()
+        cur_net = read_net()
+        if not self._first_tick:
+            dt = now - self._prev_net_t
+            if dt > 0:
+                rx_rate = max(0, cur_net[0] - self._prev_net[0]) / dt
+                tx_rate = max(0, cur_net[1] - self._prev_net[1]) / dt
+                self._net_rx.set_text(f"↓  {fmt_bytes(rx_rate)}/s")
+                self._net_tx.set_text(f"↑  {fmt_bytes(tx_rate)}/s")
+        self._prev_net = cur_net
+        self._prev_net_t = now
+        self._first_tick = False
+
+        return True  # keep timer alive
+
+
+def main():
+    app = SysMonApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

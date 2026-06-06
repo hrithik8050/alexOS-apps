@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=AlexOS BOM
+Comment=Bill of Materials tracker with CSV export
+Exec=/usr/local/bin/alexos-bom
+Icon=alexos-bom
+Terminal=false
+Type=Application
+Categories=Office;ProjectManagement;
+StartupNotify=true
+StartupWMClass=alexos-bom

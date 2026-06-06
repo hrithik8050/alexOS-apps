@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=AlexOS Measure
+Comment=Unit converter for architecture and construction
+Exec=/usr/local/bin/alexos-measure
+Icon=alexos-measure
+Terminal=false
+Type=Application
+Categories=Utility;
+StartupNotify=true
+StartupWMClass=alexos-measure

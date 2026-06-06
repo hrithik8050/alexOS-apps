@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""AlexOS Measure — blueprint-themed unit converter for architecture & construction."""
+
+import sys
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gtk
+
+
+APP_ID = "os.alex.measure"
+
+APP_CSS = b"""
+window { background: #0a1929; color: #e0fbfc; }
+headerbar {
+  background: rgba(8,15,28,0.97);
+  border-bottom: 1px solid rgba(0,180,216,0.14);
+  color: #e0fbfc;
+}
+button {
+  border-radius: 6px; color: #94c8da;
+  border: 1px solid rgba(0,180,216,0.12);
+  background: rgba(0,180,216,0.05);
+  min-height: 30px; padding: 0 10px; font-weight: 600;
+}
+button:hover { background: rgba(0,180,216,0.13); color: #e0fbfc; }
+button.cat {
+  min-height: 38px; font-size: 14px; font-weight: 700;
+  border-radius: 8px;
+}
+button.cat.active {
+  background: rgba(0,180,216,0.18); color: #00b4d8;
+  border-color: rgba(0,180,216,0.40);
+}
+separator { background: rgba(0,180,216,0.10); min-width:1px; min-height:1px; }
+.result-box {
+  background: #060f1c;
+  border: 1px solid rgba(0,180,216,0.18);
+  border-radius: 10px;
+}
+.result-value {
+  font-family: Monospace, monospace;
+  font-size: 36px;
+  font-weight: 700;
+  color: #00b4d8;
+}
+.result-unit {
+  font-size: 16px;
+  color: #4a7a8f;
+  font-family: Monospace, monospace;
+}
+.input-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #4a7a8f;
+  letter-spacing: 2px;
+}
+entry {
+  background: rgba(0,180,216,0.05); border: 1px solid rgba(0,180,216,0.18);
+  color: #e0fbfc; border-radius:8px; caret-color:#00b4d8;
+  min-height: 48px; font-size: 22px; font-weight: 700;
+  font-family: Monospace, monospace;
+}
+entry:focus { border-color: rgba(0,180,216,0.50); }
+combobox, combobox button {
+  background: rgba(0,180,216,0.05); border: 1px solid rgba(0,180,216,0.18);
+  color: #e0fbfc; border-radius:8px; min-height: 42px; font-size: 15px;
+}
+.quick-row {
+  background: rgba(0,180,216,0.04);
+  border: 1px solid rgba(0,180,216,0.10);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.quick-label { font-size: 12px; color: #4a7a8f; }
+.quick-value {
+  font-family: Monospace, monospace;
+  font-size: 13px;
+  color: #7dd3fc;
+}
+"""
+
+# ── Unit definitions ──────────────────────────────────────────────────────────
+# Each entry: (display_name, factor_to_base_unit)
+
+CATEGORIES = {
+    "Length": {
+        "base": "m",
+        "units": [
+            ("mm",    0.001),
+            ("cm",    0.01),
+            ("m",     1.0),
+            ("km",    1000.0),
+            ("in",    0.0254),
+            ("ft",    0.3048),
+            ("yd",    0.9144),
+            ("mi",    1609.344),
+        ],
+    },
+    "Area": {
+        "base": "m²",
+        "units": [
+            ("mm²",  1e-6),
+            ("cm²",  1e-4),
+            ("m²",   1.0),
+            ("ha",   10000.0),
+            ("km²",  1e6),
+            ("in²",  6.4516e-4),
+            ("ft²",  0.092903),
+            ("yd²",  0.836127),
+            ("ac",   4046.856),
+        ],
+    },
+    "Volume": {
+        "base": "L",
+        "units": [
+            ("mL",   0.001),
+            ("L",    1.0),
+            ("m³",   1000.0),
+            ("cm³",  0.001),
+            ("in³",  0.016387),
+            ("ft³",  28.3168),
+            ("US gal", 3.78541),
+            ("UK gal", 4.54609),
+        ],
+    },
+    "Mass": {
+        "base": "kg",
+        "units": [
+            ("g",    0.001),
+            ("kg",   1.0),
+            ("t",    1000.0),
+            ("lb",   0.453592),
+            ("oz",   0.028350),
+            ("ton",  907.185),
+        ],
+    },
+    "Pressure": {
+        "base": "Pa",
+        "units": [
+            ("Pa",   1.0),
+            ("kPa",  1000.0),
+            ("MPa",  1e6),
+            ("bar",  100000.0),
+            ("psi",  6894.76),
+            ("atm",  101325.0),
+            ("kgf/cm²", 98066.5),
+        ],
+    },
+    "Speed": {
+        "base": "m/s",
+        "units": [
+            ("m/s",  1.0),
+            ("km/h", 0.277778),
+            ("ft/s", 0.3048),
+            ("mph",  0.44704),
+            ("knot", 0.514444),
+        ],
+    },
+}
+
+
+def apply_css():
+    p = Gtk.CssProvider()
+    p.load_from_data(APP_CSS)
+    d = Gdk.Display.get_default()
+    if d:
+        Gtk.StyleContext.add_provider_for_display(d, p, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+
+def fmt(val: float) -> str:
+    if val == 0:
+        return "0"
+    if abs(val) >= 1e12 or (abs(val) < 1e-6 and val != 0):
+        return f"{val:.6e}"
+    if abs(val) >= 1000:
+        return f"{val:,.6g}"
+    return f"{val:.8g}"
+
+
+class MeasureApp(Adw.Application):
+    def __init__(self):
+        super().__init__(application_id=APP_ID)
+        self.window = None
+        self._category = "Length"
+        self._cat_buttons: dict[str, Gtk.Button] = {}
+        self._from_combo: Gtk.ComboBoxText | None = None
+        self._to_combo: Gtk.ComboBoxText | None = None
+        self._input: Gtk.Entry | None = None
+        self._result_val: Gtk.Label | None = None
+        self._result_unit: Gtk.Label | None = None
+        self._quick_box: Gtk.Box | None = None
+
+    def do_activate(self):
+        if self.window:
+            self.window.present()
+            return
+        apply_css()
+        self._build()
+        self.window.present()
+
+    def _build(self):
+        self.window = Adw.ApplicationWindow(application=self)
+        self.window.set_title("AlexOS Measure")
+        self.window.set_default_size(600, 580)
+
+        header = Adw.HeaderBar()
+
+        outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        outer.set_margin_top(16)
+        outer.set_margin_bottom(16)
+        outer.set_margin_start(20)
+        outer.set_margin_end(20)
+
+        # ── Category buttons ──────────────────────────────────────────────
+        cat_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for name in CATEGORIES:
+            b = Gtk.Button(label=name)
+            b.add_css_class("cat")
+            b.connect("clicked", lambda _b, n=name: self._set_category(n))
+            self._cat_buttons[name] = b
+            cat_row.append(b)
+        outer.append(cat_row)
+
+        # ── Input ─────────────────────────────────────────────────────────
+        input_row = Gtk.Grid()
+        input_row.set_column_spacing(10)
+        input_row.set_row_spacing(6)
+        input_row.set_column_homogeneous(False)
+
+        from_lbl = Gtk.Label(label="FROM")
+        from_lbl.add_css_class("input-label")
+        from_lbl.set_xalign(0)
+        input_row.attach(from_lbl, 0, 0, 1, 1)
+
+        to_lbl = Gtk.Label(label="TO")
+        to_lbl.add_css_class("input-label")
+        to_lbl.set_xalign(0)
+        input_row.attach(to_lbl, 2, 0, 1, 1)
+
+        self._from_combo = Gtk.ComboBoxText()
+        self._from_combo.set_hexpand(True)
+        self._from_combo.connect("changed", self._on_changed)
+        input_row.attach(self._from_combo, 0, 1, 1, 1)
+
+        swap = Gtk.Button(label="⇄")
+        swap.set_margin_top(0)
+        swap.set_valign(Gtk.Align.END)
+        swap.set_margin_bottom(0)
+        swap.connect("clicked", self._swap)
+        input_row.attach(swap, 1, 1, 1, 1)
+
+        self._to_combo = Gtk.ComboBoxText()
+        self._to_combo.set_hexpand(True)
+        self._to_combo.connect("changed", self._on_changed)
+        input_row.attach(self._to_combo, 2, 1, 1, 1)
+
+        outer.append(input_row)
+
+        self._input = Gtk.Entry()
+        self._input.set_placeholder_text("Enter value…")
+        self._input.set_hexpand(True)
+        self._input.set_input_purpose(Gtk.InputPurpose.NUMBER)
+        self._input.connect("changed", self._on_changed)
+        outer.append(self._input)
+
+        # ── Result display ────────────────────────────────────────────────
+        result_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        result_inner.set_margin_top(16)
+        result_inner.set_margin_bottom(16)
+        result_inner.set_margin_start(20)
+        result_inner.set_margin_end(20)
+        result_inner.set_halign(Gtk.Align.CENTER)
+
+        self._result_val = Gtk.Label(label="—")
+        self._result_val.add_css_class("result-value")
+        result_inner.append(self._result_val)
+
+        self._result_unit = Gtk.Label(label="")
+        self._result_unit.add_css_class("result-unit")
+        result_inner.append(self._result_unit)
+
+        result_box = Gtk.Box()
+        result_box.add_css_class("result-box")
+        result_box.append(result_inner)
+        result_box.set_hexpand(True)
+        outer.append(result_box)
+
+        # ── Quick reference (all units from input) ────────────────────────
+        self._quick_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        outer.append(self._quick_box)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        root.append(header)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_vexpand(True)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_child(outer)
+        root.append(scroll)
+        self.window.set_content(root)
+
+        self._set_category("Length")
+
+    def _set_category(self, name: str):
+        self._category = name
+        for n, b in self._cat_buttons.items():
+            b.remove_css_class("active")
+            if n == name:
+                b.add_css_class("active")
+
+        cat = CATEGORIES[name]
+        units = cat["units"]
+
+        for combo in (self._from_combo, self._to_combo):
+            combo.remove_all()
+            for u_name, _ in units:
+                combo.append_text(u_name)
+
+        # sensible defaults per category
+        defaults = {
+            "Length":   (2, 5),  # m → ft
+            "Area":     (2, 6),  # m² → ft²
+            "Volume":   (2, 5),  # m³ → ft³
+            "Mass":     (1, 3),  # kg → lb
+            "Pressure": (4, 0),  # psi → Pa
+            "Speed":    (1, 0),  # km/h → m/s
+        }
+        fi, ti = defaults.get(name, (0, 1))
+        self._from_combo.set_active(fi)
+        self._to_combo.set_active(ti)
+        self._on_changed()
+
+    def _swap(self, *_):
+        f = self._from_combo.get_active()
+        t = self._to_combo.get_active()
+        self._from_combo.set_active(t)
+        self._to_combo.set_active(f)
+
+    def _on_changed(self, *_):
+        cat = CATEGORIES[self._category]
+        units = cat["units"]
+        fi = self._from_combo.get_active()
+        ti = self._to_combo.get_active()
+        if fi < 0 or ti < 0:
+            return
+
+        try:
+            value = float(self._input.get_text().replace(",", ""))
+        except ValueError:
+            self._result_val.set_text("—")
+            self._result_unit.set_text("")
+            self._refresh_quick(None, fi, units)
+            return
+
+        _, from_factor = units[fi]
+        _, to_factor = units[ti]
+        result = value * from_factor / to_factor
+        self._result_val.set_text(fmt(result))
+        self._result_unit.set_text(units[ti][0])
+        self._refresh_quick(value * from_factor, fi, units)
+
+    def _refresh_quick(self, base_value, exclude_idx: int, units: list):
+        while self._quick_box.get_first_child():
+            self._quick_box.remove(self._quick_box.get_first_child())
+
+        if base_value is None:
+            return
+
+        grid = Gtk.Grid()
+        grid.set_column_spacing(16)
+        grid.set_row_spacing(4)
+        grid.add_css_class("quick-row")
+
+        row = 0
+        col = 0
+        for i, (name, factor) in enumerate(units):
+            if i == exclude_idx:
+                continue
+            converted = base_value / factor
+
+            lbl = Gtk.Label(label=name)
+            lbl.add_css_class("quick-label")
+            lbl.set_xalign(0)
+            lbl.set_size_request(48, -1)
+
+            val = Gtk.Label(label=fmt(converted))
+            val.add_css_class("quick-value")
+            val.set_xalign(0)
+            val.set_selectable(True)
+            val.set_hexpand(True)
+
+            grid.attach(lbl, col * 2,     row, 1, 1)
+            grid.attach(val, col * 2 + 1, row, 1, 1)
+
+            col += 1
+            if col >= 3:
+                col = 0
+                row += 1
+
+        self._quick_box.append(grid)
+
+
+def main():
+    app = MeasureApp()
+    return app.run(sys.argv)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
